@@ -4,6 +4,10 @@ import TaskBoard from "./components/TaskBoard";
 import FocusTimer from "./components/FocusTimer";
 import AIAssistant from "./components/AIAssistant";
 import Notes from "./components/Notes";
+import Habits from "./components/Habits";
+import Login from "./components/Login";
+
+const AUTH_API = "http://localhost:5000/api/auth";
 
 function Card({ title, children }) {
   return (
@@ -16,15 +20,48 @@ function Card({ title, children }) {
 
 function App() {
   const [time, setTime] = useState(new Date());
+  const [user, setUser] = useState(null);
+  // only "checking" if a saved token exists
+  const [checking, setChecking] = useState(() => !!localStorage.getItem("token"));
 
   useEffect(() => {
     const timer = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
+  // on page load, ask the server if the saved token is still valid
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+
+    fetch(`${AUTH_API}/me`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then((data) => setUser(data.user))
+      .catch(() => localStorage.removeItem("token"))
+      .finally(() => setChecking(false));
+  }, []);
+
+  const handleLogin = (token, loggedInUser) => {
+    localStorage.setItem("token", token);
+    setUser(loggedInUser);
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    setUser(null);
+  };
+
+  if (checking) {
+    return <p className="p-6 text-slate-500">Loading...</p>;
+  }
+
+  if (!user) {
+    return <Login onLogin={handleLogin} />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-100">
-      <Navbar />
+      <Navbar user={user} onLogout={handleLogout} />
       <main className="mx-auto grid max-w-5xl gap-5 p-6 md:grid-cols-2">
         <Card title="Time">
           <p className="text-4xl font-bold text-slate-800">
@@ -41,6 +78,11 @@ function App() {
         <Card title="AI Study Assistant">
           <AIAssistant />
         </Card>
+        <div className="md:col-span-2">
+          <Card title="Habit Tracker">
+            <Habits />
+          </Card>
+        </div>
         <div className="md:col-span-2">
           <Card title="Notes">
             <Notes />

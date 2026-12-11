@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import Flashcards from "./Flashcards";
 
 const NOTES_API = "http://localhost:5000/api/notes";
 const AI_API = "http://localhost:5000/api/ai/chat";
+const CARDS_API = "http://localhost:5000/api/ai/flashcards";
 
 function Notes() {
   const [notes, setNotes] = useState([]);
@@ -11,10 +13,10 @@ function Notes() {
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [summaries, setSummaries] = useState({}); // { noteId: "summary text" }
-  const [busyId, setBusyId] = useState(null);
+  const [decks, setDecks] = useState({}); // { noteId: [{ q, a }, ...] }
+  const [busy, setBusy] = useState(""); // e.g. "sum-3" or "cards-3"
   const [error, setError] = useState("");
 
-  // load notes on start, and again whenever the search text changes
   useEffect(() => {
     fetch(`${NOTES_API}?q=${encodeURIComponent(search)}`)
       .then((res) => res.json())
@@ -53,9 +55,8 @@ function Notes() {
     }
   };
 
-  // send the note to the AI and show the summary under it
   const summarise = async (note) => {
-    setBusyId(note.id);
+    setBusy(`sum-${note.id}`);
     setError("");
 
     try {
@@ -77,7 +78,32 @@ function Notes() {
     } catch {
       setError("Could not reach the server");
     } finally {
-      setBusyId(null);
+      setBusy("");
+    }
+  };
+
+  // NEW: ask the AI for flashcards from this note
+  const makeCards = async (note) => {
+    setBusy(`cards-${note.id}`);
+    setError("");
+
+    try {
+      const res = await fetch(CARDS_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: note.title, content: note.content }),
+      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        setError(data.error || "Could not make flashcards");
+      } else {
+        setDecks({ ...decks, [note.id]: data.cards });
+      }
+    } catch {
+      setError("Could not reach the server");
+    } finally {
+      setBusy("");
     }
   };
 
@@ -128,10 +154,17 @@ function Notes() {
               <div className="flex shrink-0 gap-3 text-xs">
                 <button
                   onClick={() => summarise(n)}
-                  disabled={busyId === n.id}
+                  disabled={busy !== ""}
                   className="text-sky-600 hover:text-sky-800 disabled:opacity-50"
                 >
-                  {busyId === n.id ? "Summarising..." : "Summarise"}
+                  {busy === `sum-${n.id}` ? "Summarising..." : "Summarise"}
+                </button>
+                <button
+                  onClick={() => makeCards(n)}
+                  disabled={busy !== ""}
+                  className="text-amber-600 hover:text-amber-800 disabled:opacity-50"
+                >
+                  {busy === `cards-${n.id}` ? "Making cards..." : "Flashcards"}
                 </button>
                 <button
                   onClick={() => deleteNote(n.id)}
@@ -153,6 +186,8 @@ function Notes() {
                 </ReactMarkdown>
               </div>
             )}
+
+            {decks[n.id] && <Flashcards cards={decks[n.id]} />}
           </li>
         ))}
       </ul>

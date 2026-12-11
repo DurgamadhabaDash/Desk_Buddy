@@ -20,7 +20,6 @@ db.exec(`
   )
 `);
 
-// NEW: notes table
 db.exec(`
   CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,7 +29,27 @@ db.exec(`
   )
 `);
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS habits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL
+  )
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS habit_logs (
+    habit_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    PRIMARY KEY (habit_id, date)
+  )
+`);
+
 const toTask = (row) => ({ id: row.id, text: row.text, done: row.done === 1 });
+
+// ---------- Login ----------
+const createAuth = require("./auth");
+const { router: authRouter, requireAuth } = createAuth(db);
+app.use("/api/auth", authRouter);
 
 // ---------- AI setup ----------
 const ai = process.env.GEMINI_API_KEY
@@ -50,17 +69,21 @@ const MODES = {
     "Summarise the text the student gives you into short bullet points covering only the key ideas.",
 };
 
-// ---------- AI retry helpers ----------
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const isBusy = (err) => /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED/.test(err.message);
-
-// added to every mode so answers show cleanly on the page
 const STYLE =
   " Use Markdown for bullets and bold only. Do not use LaTeX or $ symbols; " +
   "write formulas in plain text, like V = I x R and VCC.";
 
-// tries the main model 3 times, then an optional backup model
-async function askAI(contents, mode) {
+const FLASHCARD_PROMPT =
+  "Create exactly 5 revision flashcards from the student's note. " +
+  "Return only a JSON array of objects with the keys q and a. " +
+  "Each q is a short question. Each a is a clear answer under 25 words. " +
+  "Use plain text only, with no LaTeX, no $ symbols and no Markdown.";
+
+// ---------- AI retry helpers ----------
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const isBusy = (err) => /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED/.test(err.message);
+
+async function askAI(contents, system, json = false) {
   const models = [MODEL, process.env.GEMINI_FALLBACK_MODEL].filter(Boolean);
   let lastErr;
 
@@ -70,12 +93,15 @@ async function askAI(contents, mode) {
         return await ai.models.generateContent({
           model,
           contents,
-          config: { systemInstruction: (MODES[mode] || MODES.exam) + STYLE },
+          config: {
+            systemInstruction: system,
+            ...(json ? { responseMimeType: "application/json" } : {}),
+          },
         });
       } catch (err) {
         lastErr = err;
-        if (!isBusy(err)) throw err; // wrong key etc: don't retry
-        await wait(attempt * 1500); // wait 1.5s, 3s, 4.5s
+        if (!isBusy(err)) throw err;
+        await wait(attempt * 1500);
       }
     }
   }
@@ -119,8 +145,7 @@ app.delete("/api/tasks/:id", (req, res) => {
   res.json({ success: true });
 });
 
-// ----- NEW: notes -----
-// list notes, optionally filtered by ?q=search
+// ----- notes -----
 app.get("/api/notes", (req, res) => {
   const q = `%${String(req.query.q || "").trim()}%`;
   const rows = db
@@ -152,6 +177,67 @@ app.delete("/api/notes/:id", (req, res) => {
   res.json({ success: true });
 });
 
+// ----- habits -----
+app.get("/api/habits", (req, res) => {
+  const habits = db.prepare("SELECT * FROM habits ORDER BY id").all();
+  const logs = db.prepare("SELECT habit_id, date FROM habit_logs").all();
+
+  res.json(
+    habits.map((h) => ({
+      id: h.id,
+      name: h.name,
+      dates: logs.filter((l) => l.habit_id === h.id).map((l) => l.date),
+    }))
+  );
+});
+
+app.post("/api/habits", (req, res) => {
+  const name = String(req.body.name || "").trim().slice(0, 60);
+  if (!name) return res.status(400).json({ error: "Habit name is required" });
+
+  const info = db.prepare("INSERT INTO habits (name) VALUES (?)").run(name);
+  res.status(201).json({ id: info.lastInsertRowid, name, dates: [] });
+});
+
+app.post("/api/habits/:id/toggle", (req, res) => {
+  const id = Number(req.params.id);
+  const date = String(req.body.date || "");
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return res.status(400).json({ error: "Invalid date" });
+  }
+  const habit = db.prepare("SELECT id FROM habits WHERE id = ?").get(id);
+  if (!habit) return res.status(404).json({ error: "Habit not found" });
+
+  const existing = db
+    .prepare("SELECT 1 FROM habit_logs WHERE habit_id = ? AND date = ?")
+    .get(id, date);
+
+  if (existing) {
+    db.prepare("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?").run(
+      id,
+      date
+    );
+    return res.json({ done: false });
+  }
+
+  db.prepare("INSERT INTO habit_logs (habit_id, date) VALUES (?, ?)").run(
+    id,
+    date
+  );
+  res.json({ done: true });
+});
+
+app.delete("/api/habits/:id", (req, res) => {
+  const id = Number(req.params.id);
+  const remove = db.transaction(() => {
+    db.prepare("DELETE FROM habit_logs WHERE habit_id = ?").run(id);
+    db.prepare("DELETE FROM habits WHERE id = ?").run(id);
+  });
+  remove();
+  res.json({ success: true });
+});
+
 // ----- AI chat -----
 app.post("/api/ai/chat", async (req, res) => {
   if (!ai) {
@@ -160,7 +246,6 @@ app.post("/api/ai/chat", async (req, res) => {
 
   const { messages = [], mode = "exam" } = req.body;
 
-  // keep only the last 10 valid messages and limit their size
   const contents = messages
     .filter((m) => m && typeof m.text === "string" && m.text.trim())
     .slice(-10)
@@ -174,7 +259,7 @@ app.post("/api/ai/chat", async (req, res) => {
   }
 
   try {
-    const response = await askAI(contents, mode);
+    const response = await askAI(contents, (MODES[mode] || MODES.exam) + STYLE);
     res.json({ reply: response.text });
   } catch (err) {
     console.error("AI error:", err.message);
@@ -186,6 +271,49 @@ app.post("/api/ai/chat", async (req, res) => {
     res
       .status(502)
       .json({ error: "AI request failed. Check the key, model name, or limit." });
+  }
+});
+
+// ----- AI flashcards -----
+app.post("/api/ai/flashcards", async (req, res) => {
+  if (!ai) {
+    return res.status(500).json({ error: "AI key is not set on the server." });
+  }
+
+  const title = String(req.body.title || "").slice(0, 200);
+  const content = String(req.body.content || "").slice(0, 4000);
+  if (!content.trim()) {
+    return res.status(400).json({ error: "The note is empty." });
+  }
+
+  try {
+    const response = await askAI(
+      [{ role: "user", parts: [{ text: `${title}\n\n${content}` }] }],
+      FLASHCARD_PROMPT,
+      true
+    );
+
+    const raw = (response.text || "").replace(/```json|```/g, "").trim();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) throw new Error("Reply was not a list");
+
+    const cards = parsed
+      .filter((c) => c && c.q && c.a)
+      .slice(0, 10)
+      .map((c) => ({ q: String(c.q), a: String(c.a) }));
+
+    if (cards.length === 0) throw new Error("No cards in reply");
+    res.json({ cards });
+  } catch (err) {
+    console.error("Flashcard error:", err.message);
+    if (isBusy(err)) {
+      return res
+        .status(503)
+        .json({ error: "The AI is busy right now. Please try again in a minute." });
+    }
+    res
+      .status(502)
+      .json({ error: "Could not make flashcards. Please try again." });
   }
 });
 
