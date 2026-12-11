@@ -2,23 +2,14 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
-module.exports = function createAuth(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
+module.exports = function createAuth(pool) {
   const SECRET = process.env.JWT_SECRET;
   if (!SECRET) console.warn("JWT_SECRET is missing in .env, login will not work.");
 
   const makeToken = (user) =>
     jwt.sign({ id: user.id, email: user.email }, SECRET, { expiresIn: "7d" });
 
-  // middleware: lets a request through only if it has a valid token
+  // lets a request through only if it has a valid token
   function requireAuth(req, res, next) {
     const header = req.headers.authorization || "";
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -45,18 +36,27 @@ module.exports = function createAuth(db) {
       return res.status(400).json({ error: "Password must be 8 to 72 characters." });
     }
 
-    const exists = db.prepare("SELECT id FROM users WHERE email = ?").get(email);
-    if (exists) {
-      return res.status(409).json({ error: "This email is already registered." });
+    try {
+      const exists = await pool.query("SELECT id FROM users WHERE email = $1", [email]);
+      if (exists.rowCount > 0) {
+        return res.status(409).json({ error: "This email is already registered." });
+      }
+
+      const hash = await bcrypt.hash(password, 10);
+      const result = await pool.query(
+        "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id, email",
+        [email, hash]
+      );
+
+      const user = result.rows[0];
+      res.status(201).json({ token: makeToken(user), user });
+    } catch (err) {
+      console.error("Register error:", err.message);
+      if (err.code === "23505") {
+        return res.status(409).json({ error: "This email is already registered." });
+      }
+      res.status(500).json({ error: "Could not register. Try again." });
     }
-
-    const hash = await bcrypt.hash(password, 10);
-    const info = db
-      .prepare("INSERT INTO users (email, password_hash) VALUES (?, ?)")
-      .run(email, hash);
-
-    const user = { id: Number(info.lastInsertRowid), email };
-    res.status(201).json({ token: makeToken(user), user });
   });
 
   router.post("/login", async (req, res) => {
@@ -65,17 +65,22 @@ module.exports = function createAuth(db) {
     const email = String(req.body.email || "").trim().toLowerCase();
     const password = String(req.body.password || "");
 
-    const row = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
-    const ok = row && (await bcrypt.compare(password, row.password_hash));
+    try {
+      const result = await pool.query("SELECT * FROM users WHERE email = $1", [email]);
+      const row = result.rows[0];
+      const ok = row && (await bcrypt.compare(password, row.password_hash));
 
-    // same message for both cases, so nobody can guess which emails exist
-    if (!ok) return res.status(401).json({ error: "Wrong email or password." });
+      // same message for both cases, so nobody can guess which emails exist
+      if (!ok) return res.status(401).json({ error: "Wrong email or password." });
 
-    const user = { id: row.id, email: row.email };
-    res.json({ token: makeToken(user), user });
+      const user = { id: row.id, email: row.email };
+      res.json({ token: makeToken(user), user });
+    } catch (err) {
+      console.error("Login error:", err.message);
+      res.status(500).json({ error: "Could not log in. Try again." });
+    }
   });
 
-  // who is logged in right now
   router.get("/me", requireAuth, (req, res) => {
     res.json({ user: { id: req.user.id, email: req.user.email } });
   });

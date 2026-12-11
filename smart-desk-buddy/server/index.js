@@ -1,66 +1,24 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
-const path = require("path");
-const Database = require("better-sqlite3");
 const { GoogleGenAI } = require("@google/genai");
+const { pool, initDb } = require("./db");
+const createAuth = require("./auth");
 
 const app = express();
-app.use(cors());
+// CORS_ORIGIN will be set to the live website address at deployment
+app.use(cors({ origin: process.env.CORS_ORIGIN || true }));
 app.use(express.json());
 
-// ---------- Database ----------
-const db = new Database(path.join(__dirname, "desk-buddy.db"));
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    text TEXT NOT NULL,
-    done INTEGER NOT NULL DEFAULT 0
-  )
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS notes (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    content TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-  )
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS habits (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL
-  )
-`);
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS habit_logs (
-    habit_id INTEGER NOT NULL,
-    date TEXT NOT NULL,
-    PRIMARY KEY (habit_id, date)
-  )
-`);
-
-// NEW: add a user_id column to the older tables if it is missing
-function addColumnIfMissing(table, column, definition) {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
-  if (!cols.some((c) => c.name === column)) {
-    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-  }
-}
-addColumnIfMissing("tasks", "user_id", "INTEGER");
-addColumnIfMissing("notes", "user_id", "INTEGER");
-addColumnIfMissing("habits", "user_id", "INTEGER");
-
-const toTask = (row) => ({ id: row.id, text: row.text, done: row.done === 1 });
-
-// ---------- Login ----------
-const createAuth = require("./auth");
-const { router: authRouter, requireAuth } = createAuth(db);
+const { router: authRouter, requireAuth } = createAuth(pool);
 app.use("/api/auth", authRouter);
+
+// wraps a route so a database error becomes a clean 500 reply
+const h = (fn) => (req, res) =>
+  fn(req, res).catch((err) => {
+    console.error("Route error:", err.message);
+    res.status(500).json({ error: "Server error. Please try again." });
+  });
 
 // ---------- AI setup ----------
 const ai = process.env.GEMINI_API_KEY
@@ -90,7 +48,6 @@ const FLASHCARD_PROMPT =
   "Each q is a short question. Each a is a clear answer under 25 words. " +
   "Use plain text only, with no LaTeX, no $ symbols and no Markdown.";
 
-// ---------- AI retry helpers ----------
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isBusy = (err) => /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED/.test(err.message);
 
@@ -124,157 +81,189 @@ app.get("/api/hello", (req, res) => {
   res.json({ message: "Backend is working" });
 });
 
-// ----- tasks (each user sees only their own) -----
-app.get("/api/tasks", requireAuth, (req, res) => {
-  const rows = db
-    .prepare("SELECT * FROM tasks WHERE user_id = ? ORDER BY id")
-    .all(req.user.id);
-  res.json(rows.map(toTask));
-});
+// ----- tasks -----
+app.get(
+  "/api/tasks",
+  requireAuth,
+  h(async (req, res) => {
+    const { rows } = await pool.query(
+      "SELECT id, text, done FROM tasks WHERE user_id = $1 ORDER BY id",
+      [req.user.id]
+    );
+    res.json(rows);
+  })
+);
 
-app.post("/api/tasks", requireAuth, (req, res) => {
-  const text = String(req.body.text || "").trim().slice(0, 200);
-  if (!text) return res.status(400).json({ error: "Text is required" });
+app.post(
+  "/api/tasks",
+  requireAuth,
+  h(async (req, res) => {
+    const text = String(req.body.text || "").trim().slice(0, 200);
+    if (!text) return res.status(400).json({ error: "Text is required" });
 
-  const info = db
-    .prepare("INSERT INTO tasks (text, user_id) VALUES (?, ?)")
-    .run(text, req.user.id);
-  const row = db
-    .prepare("SELECT * FROM tasks WHERE id = ?")
-    .get(info.lastInsertRowid);
-  res.status(201).json(toTask(row));
-});
+    const { rows } = await pool.query(
+      "INSERT INTO tasks (text, user_id) VALUES ($1, $2) RETURNING id, text, done",
+      [text, req.user.id]
+    );
+    res.status(201).json(rows[0]);
+  })
+);
 
-app.patch("/api/tasks/:id", requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const row = db
-    .prepare("SELECT * FROM tasks WHERE id = ? AND user_id = ?")
-    .get(id, req.user.id);
-  if (!row) return res.status(404).json({ error: "Task not found" });
+app.patch(
+  "/api/tasks/:id",
+  requireAuth,
+  h(async (req, res) => {
+    const { rows } = await pool.query(
+      "UPDATE tasks SET done = NOT done WHERE id = $1 AND user_id = $2 RETURNING id, text, done",
+      [Number(req.params.id), req.user.id]
+    );
+    if (rows.length === 0) return res.status(404).json({ error: "Task not found" });
+    res.json(rows[0]);
+  })
+);
 
-  db.prepare("UPDATE tasks SET done = ? WHERE id = ?").run(row.done ? 0 : 1, id);
-  const updated = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
-  res.json(toTask(updated));
-});
-
-app.delete("/api/tasks/:id", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?").run(
-    Number(req.params.id),
-    req.user.id
-  );
-  res.json({ success: true });
-});
+app.delete(
+  "/api/tasks/:id",
+  requireAuth,
+  h(async (req, res) => {
+    await pool.query("DELETE FROM tasks WHERE id = $1 AND user_id = $2", [
+      Number(req.params.id),
+      req.user.id,
+    ]);
+    res.json({ success: true });
+  })
+);
 
 // ----- notes -----
-app.get("/api/notes", requireAuth, (req, res) => {
-  const q = `%${String(req.query.q || "").trim()}%`;
-  const rows = db
-    .prepare(
-      "SELECT * FROM notes WHERE user_id = ? AND (title LIKE ? OR content LIKE ?) ORDER BY id DESC"
-    )
-    .all(req.user.id, q, q);
-  res.json(rows);
-});
+app.get(
+  "/api/notes",
+  requireAuth,
+  h(async (req, res) => {
+    const q = `%${String(req.query.q || "").trim()}%`;
+    const { rows } = await pool.query(
+      `SELECT id, title, content, created_at FROM notes
+       WHERE user_id = $1 AND (title ILIKE $2 OR content ILIKE $2)
+       ORDER BY id DESC`,
+      [req.user.id, q]
+    );
+    res.json(rows);
+  })
+);
 
-app.post("/api/notes", requireAuth, (req, res) => {
-  const title = String(req.body.title || "").trim().slice(0, 200);
-  const content = String(req.body.content || "").trim().slice(0, 4000);
-  if (!title || !content) {
-    return res.status(400).json({ error: "Title and content are required" });
-  }
+app.post(
+  "/api/notes",
+  requireAuth,
+  h(async (req, res) => {
+    const title = String(req.body.title || "").trim().slice(0, 200);
+    const content = String(req.body.content || "").trim().slice(0, 4000);
+    if (!title || !content) {
+      return res.status(400).json({ error: "Title and content are required" });
+    }
 
-  const info = db
-    .prepare("INSERT INTO notes (title, content, user_id) VALUES (?, ?, ?)")
-    .run(title, content, req.user.id);
-  const row = db
-    .prepare("SELECT * FROM notes WHERE id = ?")
-    .get(info.lastInsertRowid);
-  res.status(201).json(row);
-});
+    const { rows } = await pool.query(
+      "INSERT INTO notes (title, content, user_id) VALUES ($1, $2, $3) RETURNING id, title, content, created_at",
+      [title, content, req.user.id]
+    );
+    res.status(201).json(rows[0]);
+  })
+);
 
-app.delete("/api/notes/:id", requireAuth, (req, res) => {
-  db.prepare("DELETE FROM notes WHERE id = ? AND user_id = ?").run(
-    Number(req.params.id),
-    req.user.id
-  );
-  res.json({ success: true });
-});
+app.delete(
+  "/api/notes/:id",
+  requireAuth,
+  h(async (req, res) => {
+    await pool.query("DELETE FROM notes WHERE id = $1 AND user_id = $2", [
+      Number(req.params.id),
+      req.user.id,
+    ]);
+    res.json({ success: true });
+  })
+);
 
 // ----- habits -----
-app.get("/api/habits", requireAuth, (req, res) => {
-  const habits = db
-    .prepare("SELECT * FROM habits WHERE user_id = ? ORDER BY id")
-    .all(req.user.id);
-  const logs = db
-    .prepare(
-      "SELECT habit_id, date FROM habit_logs WHERE habit_id IN (SELECT id FROM habits WHERE user_id = ?)"
-    )
-    .all(req.user.id);
-
-  res.json(
-    habits.map((h) => ({
-      id: h.id,
-      name: h.name,
-      dates: logs.filter((l) => l.habit_id === h.id).map((l) => l.date),
-    }))
-  );
-});
-
-app.post("/api/habits", requireAuth, (req, res) => {
-  const name = String(req.body.name || "").trim().slice(0, 60);
-  if (!name) return res.status(400).json({ error: "Habit name is required" });
-
-  const info = db
-    .prepare("INSERT INTO habits (name, user_id) VALUES (?, ?)")
-    .run(name, req.user.id);
-  res.status(201).json({ id: Number(info.lastInsertRowid), name, dates: [] });
-});
-
-app.post("/api/habits/:id/toggle", requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const date = String(req.body.date || "");
-
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-    return res.status(400).json({ error: "Invalid date" });
-  }
-  const habit = db
-    .prepare("SELECT id FROM habits WHERE id = ? AND user_id = ?")
-    .get(id, req.user.id);
-  if (!habit) return res.status(404).json({ error: "Habit not found" });
-
-  const existing = db
-    .prepare("SELECT 1 FROM habit_logs WHERE habit_id = ? AND date = ?")
-    .get(id, date);
-
-  if (existing) {
-    db.prepare("DELETE FROM habit_logs WHERE habit_id = ? AND date = ?").run(
-      id,
-      date
+app.get(
+  "/api/habits",
+  requireAuth,
+  h(async (req, res) => {
+    const habits = await pool.query(
+      "SELECT id, name FROM habits WHERE user_id = $1 ORDER BY id",
+      [req.user.id]
     );
-    return res.json({ done: false });
-  }
+    const logs = await pool.query(
+      `SELECT habit_id, date FROM habit_logs
+       WHERE habit_id IN (SELECT id FROM habits WHERE user_id = $1)`,
+      [req.user.id]
+    );
 
-  db.prepare("INSERT INTO habit_logs (habit_id, date) VALUES (?, ?)").run(
-    id,
-    date
-  );
-  res.json({ done: true });
-});
+    res.json(
+      habits.rows.map((hb) => ({
+        id: hb.id,
+        name: hb.name,
+        dates: logs.rows.filter((l) => l.habit_id === hb.id).map((l) => l.date),
+      }))
+    );
+  })
+);
 
-app.delete("/api/habits/:id", requireAuth, (req, res) => {
-  const id = Number(req.params.id);
-  const habit = db
-    .prepare("SELECT id FROM habits WHERE id = ? AND user_id = ?")
-    .get(id, req.user.id);
-  if (!habit) return res.status(404).json({ error: "Habit not found" });
+app.post(
+  "/api/habits",
+  requireAuth,
+  h(async (req, res) => {
+    const name = String(req.body.name || "").trim().slice(0, 60);
+    if (!name) return res.status(400).json({ error: "Habit name is required" });
 
-  const remove = db.transaction(() => {
-    db.prepare("DELETE FROM habit_logs WHERE habit_id = ?").run(id);
-    db.prepare("DELETE FROM habits WHERE id = ?").run(id);
-  });
-  remove();
-  res.json({ success: true });
-});
+    const { rows } = await pool.query(
+      "INSERT INTO habits (name, user_id) VALUES ($1, $2) RETURNING id, name",
+      [name, req.user.id]
+    );
+    res.status(201).json({ id: rows[0].id, name: rows[0].name, dates: [] });
+  })
+);
+
+app.post(
+  "/api/habits/:id/toggle",
+  requireAuth,
+  h(async (req, res) => {
+    const id = Number(req.params.id);
+    const date = String(req.body.date || "");
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ error: "Invalid date" });
+    }
+
+    const habit = await pool.query(
+      "SELECT id FROM habits WHERE id = $1 AND user_id = $2",
+      [id, req.user.id]
+    );
+    if (habit.rowCount === 0) return res.status(404).json({ error: "Habit not found" });
+
+    const removed = await pool.query(
+      "DELETE FROM habit_logs WHERE habit_id = $1 AND date = $2",
+      [id, date]
+    );
+    if (removed.rowCount > 0) return res.json({ done: false });
+
+    await pool.query(
+      "INSERT INTO habit_logs (habit_id, date) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [id, date]
+    );
+    res.json({ done: true });
+  })
+);
+
+app.delete(
+  "/api/habits/:id",
+  requireAuth,
+  h(async (req, res) => {
+    // its logs are removed automatically (ON DELETE CASCADE)
+    const result = await pool.query(
+      "DELETE FROM habits WHERE id = $1 AND user_id = $2",
+      [Number(req.params.id), req.user.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ error: "Habit not found" });
+    res.json({ success: true });
+  })
+);
 
 // ----- AI chat (login required) -----
 app.post("/api/ai/chat", requireAuth, async (req, res) => {
@@ -355,4 +344,14 @@ app.post("/api/ai/flashcards", requireAuth, async (req, res) => {
   }
 });
 
-app.listen(5000, () => console.log("Server running on port 5000"));
+// ---------- Start ----------
+const PORT = process.env.PORT || 5000;
+
+initDb()
+  .then(() => {
+    app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+  })
+  .catch((err) => {
+    console.error("Could not start. Database problem:", err.message);
+    process.exit(1);
+  });
