@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-
-const API = "http://localhost:5000/api/habits";
+import { api } from "../api";
 
 // local date as 2026-12-12 (avoids timezone mistakes)
 const dateKey = (d) => {
@@ -24,8 +23,8 @@ function lastSevenDays() {
   return days;
 }
 
-// consecutive days completed, counting back from today
-// (if today isn't ticked yet, the streak is counted from yesterday)
+// current streak: consecutive days completed, counting back from today
+// (if today isn't ticked yet, it is counted from yesterday)
 function streakOf(dates) {
   const set = new Set(dates);
   const d = new Date();
@@ -39,6 +38,30 @@ function streakOf(dates) {
   return count;
 }
 
+// NEW: best streak ever = the longest run of consecutive days
+function bestStreakOf(dates) {
+  const days = [...new Set(dates)].sort();
+  let best = 0;
+  let run = 0;
+  let prev = null;
+
+  for (const key of days) {
+    const [y, m, d] = key.split("-").map(Number);
+    const current = new Date(y, m - 1, d);
+
+    if (prev) {
+      const diff = Math.round((current - prev) / 86400000);
+      run = diff === 1 ? run + 1 : 1;
+    } else {
+      run = 1;
+    }
+
+    best = Math.max(best, run);
+    prev = current;
+  }
+  return best;
+}
+
 function Habits() {
   const [habits, setHabits] = useState([]);
   const [name, setName] = useState("");
@@ -47,9 +70,11 @@ function Habits() {
   const days = lastSevenDays();
 
   useEffect(() => {
-    fetch(API)
-      .then((res) => res.json())
-      .then((data) => setHabits(data))
+    api("/api/habits")
+      .then(({ ok, data }) => {
+        if (ok) setHabits(data);
+        else setError("Could not load habits");
+      })
       .catch(() => setError("Could not load habits"));
   }, []);
 
@@ -58,13 +83,11 @@ function Habits() {
     if (!name.trim()) return;
 
     try {
-      const res = await fetch(API, {
+      const { ok, data } = await api("/api/habits", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name }),
       });
-      const data = await res.json();
-      if (!res.ok) return setError(data.error || "Could not add habit");
+      if (!ok) return setError(data?.error || "Could not add habit");
 
       setHabits([...habits, data]);
       setName("");
@@ -76,13 +99,11 @@ function Habits() {
 
   const toggle = async (habit, dayKey) => {
     try {
-      const res = await fetch(`${API}/${habit.id}/toggle`, {
+      const { ok, data } = await api(`/api/habits/${habit.id}/toggle`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ date: dayKey }),
       });
-      const data = await res.json();
-      if (!res.ok) return setError(data.error || "Could not update habit");
+      if (!ok) return setError(data?.error || "Could not update habit");
 
       setHabits(
         habits.map((h) =>
@@ -103,8 +124,8 @@ function Habits() {
 
   const deleteHabit = async (id) => {
     try {
-      await fetch(`${API}/${id}`, { method: "DELETE" });
-      setHabits(habits.filter((h) => h.id !== id));
+      const { ok } = await api(`/api/habits/${id}`, { method: "DELETE" });
+      if (ok) setHabits(habits.filter((h) => h.id !== id));
     } catch {
       setError("Could not delete habit");
     }
@@ -143,9 +164,8 @@ function Habits() {
 
       {habits.length > 0 && (
         <>
-          {/* tick grid: one row per habit, one column per day */}
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[480px] text-sm">
+            <table className="w-full min-w-[520px] text-sm">
               <thead>
                 <tr className="text-xs text-slate-500">
                   <th className="pb-2 text-left font-medium">Habit</th>
@@ -155,6 +175,7 @@ function Habits() {
                     </th>
                   ))}
                   <th className="pb-2 font-medium">Streak</th>
+                  <th className="pb-2 font-medium">Best</th>
                   <th></th>
                 </tr>
               </thead>
@@ -175,6 +196,9 @@ function Habits() {
                     <td className="py-2 text-center text-slate-600">
                       {streakOf(h.dates)}
                     </td>
+                    <td className="py-2 text-center text-slate-600">
+                      {bestStreakOf(h.dates)}
+                    </td>
                     <td className="py-2 text-right">
                       <button
                         onClick={() => deleteHabit(h.id)}
@@ -189,7 +213,6 @@ function Habits() {
             </table>
           </div>
 
-          {/* weekly chart: share of habits completed each day */}
           <h3 className="mb-2 mt-5 text-sm font-semibold text-slate-600">
             This week
           </h3>

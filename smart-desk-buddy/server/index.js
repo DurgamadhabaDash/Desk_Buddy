@@ -44,6 +44,17 @@ db.exec(`
   )
 `);
 
+// NEW: add a user_id column to the older tables if it is missing
+function addColumnIfMissing(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+addColumnIfMissing("tasks", "user_id", "INTEGER");
+addColumnIfMissing("notes", "user_id", "INTEGER");
+addColumnIfMissing("habits", "user_id", "INTEGER");
+
 const toTask = (row) => ({ id: row.id, text: row.text, done: row.done === 1 });
 
 // ---------- Login ----------
@@ -113,26 +124,32 @@ app.get("/api/hello", (req, res) => {
   res.json({ message: "Backend is working" });
 });
 
-// ----- tasks -----
-app.get("/api/tasks", (req, res) => {
-  const rows = db.prepare("SELECT * FROM tasks ORDER BY id").all();
+// ----- tasks (each user sees only their own) -----
+app.get("/api/tasks", requireAuth, (req, res) => {
+  const rows = db
+    .prepare("SELECT * FROM tasks WHERE user_id = ? ORDER BY id")
+    .all(req.user.id);
   res.json(rows.map(toTask));
 });
 
-app.post("/api/tasks", (req, res) => {
-  const text = (req.body.text || "").trim();
+app.post("/api/tasks", requireAuth, (req, res) => {
+  const text = String(req.body.text || "").trim().slice(0, 200);
   if (!text) return res.status(400).json({ error: "Text is required" });
 
-  const info = db.prepare("INSERT INTO tasks (text) VALUES (?)").run(text);
+  const info = db
+    .prepare("INSERT INTO tasks (text, user_id) VALUES (?, ?)")
+    .run(text, req.user.id);
   const row = db
     .prepare("SELECT * FROM tasks WHERE id = ?")
     .get(info.lastInsertRowid);
   res.status(201).json(toTask(row));
 });
 
-app.patch("/api/tasks/:id", (req, res) => {
+app.patch("/api/tasks/:id", requireAuth, (req, res) => {
   const id = Number(req.params.id);
-  const row = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  const row = db
+    .prepare("SELECT * FROM tasks WHERE id = ? AND user_id = ?")
+    .get(id, req.user.id);
   if (!row) return res.status(404).json({ error: "Task not found" });
 
   db.prepare("UPDATE tasks SET done = ? WHERE id = ?").run(row.done ? 0 : 1, id);
@@ -140,23 +157,26 @@ app.patch("/api/tasks/:id", (req, res) => {
   res.json(toTask(updated));
 });
 
-app.delete("/api/tasks/:id", (req, res) => {
-  db.prepare("DELETE FROM tasks WHERE id = ?").run(Number(req.params.id));
+app.delete("/api/tasks/:id", requireAuth, (req, res) => {
+  db.prepare("DELETE FROM tasks WHERE id = ? AND user_id = ?").run(
+    Number(req.params.id),
+    req.user.id
+  );
   res.json({ success: true });
 });
 
 // ----- notes -----
-app.get("/api/notes", (req, res) => {
+app.get("/api/notes", requireAuth, (req, res) => {
   const q = `%${String(req.query.q || "").trim()}%`;
   const rows = db
     .prepare(
-      "SELECT * FROM notes WHERE title LIKE ? OR content LIKE ? ORDER BY id DESC"
+      "SELECT * FROM notes WHERE user_id = ? AND (title LIKE ? OR content LIKE ?) ORDER BY id DESC"
     )
-    .all(q, q);
+    .all(req.user.id, q, q);
   res.json(rows);
 });
 
-app.post("/api/notes", (req, res) => {
+app.post("/api/notes", requireAuth, (req, res) => {
   const title = String(req.body.title || "").trim().slice(0, 200);
   const content = String(req.body.content || "").trim().slice(0, 4000);
   if (!title || !content) {
@@ -164,23 +184,32 @@ app.post("/api/notes", (req, res) => {
   }
 
   const info = db
-    .prepare("INSERT INTO notes (title, content) VALUES (?, ?)")
-    .run(title, content);
+    .prepare("INSERT INTO notes (title, content, user_id) VALUES (?, ?, ?)")
+    .run(title, content, req.user.id);
   const row = db
     .prepare("SELECT * FROM notes WHERE id = ?")
     .get(info.lastInsertRowid);
   res.status(201).json(row);
 });
 
-app.delete("/api/notes/:id", (req, res) => {
-  db.prepare("DELETE FROM notes WHERE id = ?").run(Number(req.params.id));
+app.delete("/api/notes/:id", requireAuth, (req, res) => {
+  db.prepare("DELETE FROM notes WHERE id = ? AND user_id = ?").run(
+    Number(req.params.id),
+    req.user.id
+  );
   res.json({ success: true });
 });
 
 // ----- habits -----
-app.get("/api/habits", (req, res) => {
-  const habits = db.prepare("SELECT * FROM habits ORDER BY id").all();
-  const logs = db.prepare("SELECT habit_id, date FROM habit_logs").all();
+app.get("/api/habits", requireAuth, (req, res) => {
+  const habits = db
+    .prepare("SELECT * FROM habits WHERE user_id = ? ORDER BY id")
+    .all(req.user.id);
+  const logs = db
+    .prepare(
+      "SELECT habit_id, date FROM habit_logs WHERE habit_id IN (SELECT id FROM habits WHERE user_id = ?)"
+    )
+    .all(req.user.id);
 
   res.json(
     habits.map((h) => ({
@@ -191,22 +220,26 @@ app.get("/api/habits", (req, res) => {
   );
 });
 
-app.post("/api/habits", (req, res) => {
+app.post("/api/habits", requireAuth, (req, res) => {
   const name = String(req.body.name || "").trim().slice(0, 60);
   if (!name) return res.status(400).json({ error: "Habit name is required" });
 
-  const info = db.prepare("INSERT INTO habits (name) VALUES (?)").run(name);
-  res.status(201).json({ id: info.lastInsertRowid, name, dates: [] });
+  const info = db
+    .prepare("INSERT INTO habits (name, user_id) VALUES (?, ?)")
+    .run(name, req.user.id);
+  res.status(201).json({ id: Number(info.lastInsertRowid), name, dates: [] });
 });
 
-app.post("/api/habits/:id/toggle", (req, res) => {
+app.post("/api/habits/:id/toggle", requireAuth, (req, res) => {
   const id = Number(req.params.id);
   const date = String(req.body.date || "");
 
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return res.status(400).json({ error: "Invalid date" });
   }
-  const habit = db.prepare("SELECT id FROM habits WHERE id = ?").get(id);
+  const habit = db
+    .prepare("SELECT id FROM habits WHERE id = ? AND user_id = ?")
+    .get(id, req.user.id);
   if (!habit) return res.status(404).json({ error: "Habit not found" });
 
   const existing = db
@@ -228,8 +261,13 @@ app.post("/api/habits/:id/toggle", (req, res) => {
   res.json({ done: true });
 });
 
-app.delete("/api/habits/:id", (req, res) => {
+app.delete("/api/habits/:id", requireAuth, (req, res) => {
   const id = Number(req.params.id);
+  const habit = db
+    .prepare("SELECT id FROM habits WHERE id = ? AND user_id = ?")
+    .get(id, req.user.id);
+  if (!habit) return res.status(404).json({ error: "Habit not found" });
+
   const remove = db.transaction(() => {
     db.prepare("DELETE FROM habit_logs WHERE habit_id = ?").run(id);
     db.prepare("DELETE FROM habits WHERE id = ?").run(id);
@@ -238,8 +276,8 @@ app.delete("/api/habits/:id", (req, res) => {
   res.json({ success: true });
 });
 
-// ----- AI chat -----
-app.post("/api/ai/chat", async (req, res) => {
+// ----- AI chat (login required) -----
+app.post("/api/ai/chat", requireAuth, async (req, res) => {
   if (!ai) {
     return res.status(500).json({ error: "AI key is not set on the server." });
   }
@@ -274,8 +312,8 @@ app.post("/api/ai/chat", async (req, res) => {
   }
 });
 
-// ----- AI flashcards -----
-app.post("/api/ai/flashcards", async (req, res) => {
+// ----- AI flashcards (login required) -----
+app.post("/api/ai/flashcards", requireAuth, async (req, res) => {
   if (!ai) {
     return res.status(500).json({ error: "AI key is not set on the server." });
   }

@@ -1,17 +1,17 @@
 import { useEffect, useState } from "react";
-
-const API = "http://localhost:5000/api/tasks";
+import { api } from "../api";
 
 function TaskBoard() {
   const [tasks, setTasks] = useState([]);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
 
-  // load tasks when the page opens
   useEffect(() => {
-    fetch(API)
-      .then((res) => res.json())
-      .then((data) => setTasks(data))
+    api("/api/tasks")
+      .then(({ ok, data }) => {
+        if (ok) setTasks(data);
+        else setError("Could not load tasks");
+      })
       .catch(() => setError("Could not load tasks"));
   }, []);
 
@@ -20,13 +20,13 @@ function TaskBoard() {
     if (!text.trim()) return;
 
     try {
-      const res = await fetch(API, {
+      const { ok, data } = await api("/api/tasks", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
       });
-      const newTask = await res.json();
-      setTasks([...tasks, newTask]);
+      if (!ok) return setError(data?.error || "Could not add task");
+
+      setTasks([...tasks, data]);
       setText("");
       setError("");
     } catch {
@@ -36,9 +36,9 @@ function TaskBoard() {
 
   const toggleTask = async (id) => {
     try {
-      const res = await fetch(`${API}/${id}`, { method: "PATCH" });
-      const updated = await res.json();
-      setTasks(tasks.map((t) => (t.id === id ? updated : t)));
+      const { ok, data } = await api(`/api/tasks/${id}`, { method: "PATCH" });
+      if (!ok) return setError(data?.error || "Could not update task");
+      setTasks(tasks.map((t) => (t.id === id ? data : t)));
     } catch {
       setError("Could not update task");
     }
@@ -46,8 +46,8 @@ function TaskBoard() {
 
   const deleteTask = async (id) => {
     try {
-      await fetch(`${API}/${id}`, { method: "DELETE" });
-      setTasks(tasks.filter((t) => t.id !== id));
+      const { ok } = await api(`/api/tasks/${id}`, { method: "DELETE" });
+      if (ok) setTasks(tasks.filter((t) => t.id !== id));
     } catch {
       setError("Could not delete task");
     }
@@ -60,6 +60,7 @@ function TaskBoard() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Add a task..."
+          maxLength={200}
           className="flex-1 rounded border border-slate-300 px-3 py-2 text-sm outline-none focus:border-sky-500"
         />
         <button

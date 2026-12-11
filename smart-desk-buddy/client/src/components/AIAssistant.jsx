@@ -1,8 +1,7 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-
-const API = "http://localhost:5000/api/ai/chat";
+import { api } from "../api";
 
 const MODES = [
   { value: "exam", label: "Exam answer" },
@@ -28,15 +27,13 @@ function AIAssistant() {
     setLoading(true);
 
     try {
-      const res = await fetch(API, {
+      const { ok, data } = await api("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: updated, mode }),
       });
-      const data = await res.json();
 
-      if (!res.ok) {
-        setError(data.error || "Something went wrong");
+      if (!ok) {
+        setError(data?.error || "Something went wrong");
       } else {
         setMessages([...updated, { role: "model", text: data.reply }]);
       }

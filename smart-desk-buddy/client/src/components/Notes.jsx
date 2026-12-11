@@ -2,25 +2,24 @@ import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import Flashcards from "./Flashcards";
-
-const NOTES_API = "http://localhost:5000/api/notes";
-const AI_API = "http://localhost:5000/api/ai/chat";
-const CARDS_API = "http://localhost:5000/api/ai/flashcards";
+import { api } from "../api";
 
 function Notes() {
   const [notes, setNotes] = useState([]);
   const [search, setSearch] = useState("");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [summaries, setSummaries] = useState({}); // { noteId: "summary text" }
-  const [decks, setDecks] = useState({}); // { noteId: [{ q, a }, ...] }
-  const [busy, setBusy] = useState(""); // e.g. "sum-3" or "cards-3"
+  const [summaries, setSummaries] = useState({});
+  const [decks, setDecks] = useState({});
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    fetch(`${NOTES_API}?q=${encodeURIComponent(search)}`)
-      .then((res) => res.json())
-      .then((data) => setNotes(data))
+    api(`/api/notes?q=${encodeURIComponent(search)}`)
+      .then(({ ok, data }) => {
+        if (ok) setNotes(data);
+        else setError("Could not load notes");
+      })
       .catch(() => setError("Could not load notes"));
   }, [search]);
 
@@ -29,13 +28,11 @@ function Notes() {
     if (!title.trim() || !content.trim()) return;
 
     try {
-      const res = await fetch(NOTES_API, {
+      const { ok, data } = await api("/api/notes", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title, content }),
       });
-      const data = await res.json();
-      if (!res.ok) return setError(data.error || "Could not save note");
+      if (!ok) return setError(data?.error || "Could not save note");
 
       setNotes([data, ...notes]);
       setTitle("");
@@ -48,8 +45,8 @@ function Notes() {
 
   const deleteNote = async (id) => {
     try {
-      await fetch(`${NOTES_API}/${id}`, { method: "DELETE" });
-      setNotes(notes.filter((n) => n.id !== id));
+      const { ok } = await api(`/api/notes/${id}`, { method: "DELETE" });
+      if (ok) setNotes(notes.filter((n) => n.id !== id));
     } catch {
       setError("Could not delete note");
     }
@@ -60,21 +57,16 @@ function Notes() {
     setError("");
 
     try {
-      const res = await fetch(AI_API, {
+      const { ok, data } = await api("/api/ai/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           mode: "summary",
           messages: [{ role: "user", text: `${note.title}\n\n${note.content}` }],
         }),
       });
-      const data = await res.json();
 
-      if (!res.ok) {
-        setError(data.error || "Could not summarise");
-      } else {
-        setSummaries({ ...summaries, [note.id]: data.reply });
-      }
+      if (!ok) setError(data?.error || "Could not summarise");
+      else setSummaries({ ...summaries, [note.id]: data.reply });
     } catch {
       setError("Could not reach the server");
     } finally {
@@ -82,24 +74,18 @@ function Notes() {
     }
   };
 
-  // NEW: ask the AI for flashcards from this note
   const makeCards = async (note) => {
     setBusy(`cards-${note.id}`);
     setError("");
 
     try {
-      const res = await fetch(CARDS_API, {
+      const { ok, data } = await api("/api/ai/flashcards", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: note.title, content: note.content }),
       });
-      const data = await res.json();
 
-      if (!res.ok) {
-        setError(data.error || "Could not make flashcards");
-      } else {
-        setDecks({ ...decks, [note.id]: data.cards });
-      }
+      if (!ok) setError(data?.error || "Could not make flashcards");
+      else setDecks({ ...decks, [note.id]: data.cards });
     } catch {
       setError("Could not reach the server");
     } finally {
