@@ -6,8 +6,9 @@ import AIAssistant from "./components/AIAssistant";
 import Notes from "./components/Notes";
 import Habits from "./components/Habits";
 import Login from "./components/Login";
+import { BASE } from "./api";
 
-const AUTH_API = "http://localhost:5000/api/auth";
+const AUTH_API = `${BASE}/api/auth`;
 
 function Card({ title, children }) {
   return (
