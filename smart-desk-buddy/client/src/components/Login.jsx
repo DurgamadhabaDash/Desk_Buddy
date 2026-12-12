@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { BASE } from "../api";
 
-const AUTH_API = "http://localhost:5000/api/auth";
+const AUTH_API = `${BASE}/api/auth`;
 
 function Login({ onLogin }) {
   const [mode, setMode] = useState("login"); // "login" or "register"
