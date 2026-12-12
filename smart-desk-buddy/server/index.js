@@ -1,16 +1,41 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
+const rateLimit = require("express-rate-limit");
 const { GoogleGenAI } = require("@google/genai");
 const { pool, initDb } = require("./db");
 const createAuth = require("./auth");
 
 const app = express();
-// CORS_ORIGIN will be set to the live website address at deployment
+// CORS_ORIGIN is set to the live website address on Render
 app.use(cors({ origin: process.env.CORS_ORIGIN || true }));
 app.use(express.json());
 
+// Render sits behind a proxy, so trust it to get the real visitor IP
+app.set("trust proxy", 1);
+
+// login and register: 20 tries per 15 minutes per visitor
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many attempts. Try again in 15 minutes." },
+});
+
+// AI: 40 requests per hour per logged-in user
+const aiLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user.id),
+  message: { error: "AI limit reached. Please try again in an hour." },
+});
+
 const { router: authRouter, requireAuth } = createAuth(pool);
+app.use("/api/auth/login", authLimiter);
+app.use("/api/auth/register", authLimiter);
 app.use("/api/auth", authRouter);
 
 // wraps a route so a database error becomes a clean 500 reply
@@ -265,8 +290,8 @@ app.delete(
   })
 );
 
-// ----- AI chat (login required) -----
-app.post("/api/ai/chat", requireAuth, async (req, res) => {
+// ----- AI chat (login required, rate limited) -----
+app.post("/api/ai/chat", requireAuth, aiLimiter, async (req, res) => {
   if (!ai) {
     return res.status(500).json({ error: "AI key is not set on the server." });
   }
@@ -301,8 +326,8 @@ app.post("/api/ai/chat", requireAuth, async (req, res) => {
   }
 });
 
-// ----- AI flashcards (login required) -----
-app.post("/api/ai/flashcards", requireAuth, async (req, res) => {
+// ----- AI flashcards (login required, rate limited) -----
+app.post("/api/ai/flashcards", requireAuth, aiLimiter, async (req, res) => {
   if (!ai) {
     return res.status(500).json({ error: "AI key is not set on the server." });
   }
