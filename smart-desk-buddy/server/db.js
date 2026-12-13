@@ -45,11 +45,18 @@ async function initDb() {
       PRIMARY KEY (habit_id, date)
     );
 
+    CREATE TABLE IF NOT EXISTS study_plans (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      plan JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
     ALTER TABLE users ENABLE ROW LEVEL SECURITY;
     ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;
     ALTER TABLE notes ENABLE ROW LEVEL SECURITY;
     ALTER TABLE habits ENABLE ROW LEVEL SECURITY;
     ALTER TABLE habit_logs ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE study_plans ENABLE ROW LEVEL SECURITY;
   `);
 }
 

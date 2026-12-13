@@ -5,6 +5,7 @@ const rateLimit = require("express-rate-limit");
 const { GoogleGenAI } = require("@google/genai");
 const { pool, initDb } = require("./db");
 const createAuth = require("./auth");
+const registerPlanner = require("./planner");
 
 const app = express();
 // CORS_ORIGIN is set to the live website address on Render
@@ -368,6 +369,9 @@ app.post("/api/ai/flashcards", requireAuth, aiLimiter, async (req, res) => {
       .json({ error: "Could not make flashcards. Please try again." });
   }
 });
+
+// ----- AI study planner -----
+registerPlanner(app, { pool, requireAuth, aiLimiter, askAI, ai, h, isBusy });
 
 // ---------- Start ----------
 const PORT = process.env.PORT || 5000;
