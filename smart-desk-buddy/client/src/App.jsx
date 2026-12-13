@@ -25,6 +25,18 @@ function App() {
   // only "checking" if a saved token exists
   const [checking, setChecking] = useState(() => !!localStorage.getItem("token"));
 
+  // dark mode: use the saved choice, otherwise follow the device setting
+  const [dark, setDark] = useState(() => {
+    const saved = localStorage.getItem("theme");
+    if (saved) return saved === "dark";
+    return window.matchMedia("(prefers-color-scheme: dark)").matches;
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("theme", dark ? "dark" : "light");
+  }, [dark]);
+
   useEffect(() => {
     const timer = setInterval(() => setTime(new Date()), 1000);
     return () => clearInterval(timer);
@@ -62,7 +74,12 @@ function App() {
 
   return (
     <div className="min-h-screen bg-slate-100">
-      <Navbar user={user} onLogout={handleLogout} />
+      <Navbar
+        user={user}
+        onLogout={handleLogout}
+        dark={dark}
+        onToggleTheme={() => setDark(!dark)}
+      />
       <main className="mx-auto grid max-w-5xl gap-5 p-6 md:grid-cols-2">
         <Card title="Time">
           <p className="text-4xl font-bold text-slate-800">

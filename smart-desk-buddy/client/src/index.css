@@ -1,1 +1,37 @@
 @import "tailwindcss";
+
+/* ---------- Dark mode ----------
+   Applied when the <html> element has the class "dark".
+   These rules recolor the Tailwind classes used across the app. */
+.dark {
+  color-scheme: dark;
+}
+
+.dark .bg-slate-100 { background-color: #0f172a; }
+.dark .bg-white { background-color: #1e293b; }
+.dark .bg-slate-50 { background-color: #273449; }
+.dark .bg-slate-200 { background-color: #334155; }
+.dark .hover\:bg-slate-300:hover { background-color: #475569; }
+.dark .bg-sky-100 { background-color: #0c4a6e; }
+.dark .bg-sky-50 { background-color: #082f49; }
+.dark .bg-amber-50 { background-color: #3b2f12; }
+
+.dark .text-slate-800 { color: #f1f5f9; }
+.dark .text-slate-700 { color: #e2e8f0; }
+.dark .text-slate-600 { color: #cbd5e1; }
+.dark .text-slate-500 { color: #94a3b8; }
+.dark .text-slate-400 { color: #7b8aa0; }
+
+.dark .border-slate-300 { border-color: #475569; }
+.dark .border-slate-100 { border-color: #334155; }
+
+.dark .text-sky-600 { color: #38bdf8; }
+.dark .hover\:text-sky-800:hover { color: #7dd3fc; }
+.dark .text-amber-600 { color: #fbbf24; }
+.dark .hover\:text-amber-800:hover { color: #fcd34d; }
+
+.dark input,
+.dark textarea,
+.dark select {
+  color: #f1f5f9;
+}
