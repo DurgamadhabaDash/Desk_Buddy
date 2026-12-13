@@ -10,9 +10,10 @@ import { BASE } from "./api";
 
 const AUTH_API = `${BASE}/api/auth`;
 
-function Card({ title, children }) {
+// id lets the navbar scroll to this card
+function Card({ id, title, children }) {
   return (
-    <div className="rounded-xl bg-white p-5 shadow">
+    <div id={id} className="scroll-mt-24 rounded-xl bg-white p-5 shadow">
       <h2 className="mb-3 text-lg font-semibold text-slate-700">{title}</h2>
       {children}
     </div>
@@ -81,28 +82,28 @@ function App() {
         onToggleTheme={() => setDark(!dark)}
       />
       <main className="mx-auto grid max-w-5xl gap-5 p-6 md:grid-cols-2">
-        <Card title="Time">
+        <Card id="top" title="Time">
           <p className="text-4xl font-bold text-slate-800">
             {time.toLocaleTimeString()}
           </p>
           <p className="text-slate-500">{time.toDateString()}</p>
         </Card>
-        <Card title="Today's Tasks">
+        <Card id="tasks" title="Today's Tasks">
           <TaskBoard />
         </Card>
-        <Card title="Focus Timer">
+        <Card id="focus" title="Focus Timer">
           <FocusTimer />
         </Card>
-        <Card title="AI Study Assistant">
+        <Card id="ai" title="AI Study Assistant">
           <AIAssistant />
         </Card>
         <div className="md:col-span-2">
-          <Card title="Habit Tracker">
+          <Card id="habits" title="Habit Tracker">
             <Habits />
           </Card>
         </div>
         <div className="md:col-span-2">
-          <Card title="Notes">
+          <Card id="notes" title="Notes">
             <Notes />
           </Card>
         </div>

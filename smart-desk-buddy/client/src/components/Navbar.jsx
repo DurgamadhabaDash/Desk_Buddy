@@ -1,3 +1,15 @@
+import { useEffect, useState } from "react";
+
+// id must match the id of a section in App.jsx
+const LINKS = [
+  { id: "top", label: "Dashboard" },
+  { id: "tasks", label: "Tasks" },
+  { id: "focus", label: "Focus" },
+  { id: "ai", label: "AI Assistant" },
+  { id: "habits", label: "Habits" },
+  { id: "notes", label: "Notes" },
+];
+
 function SunIcon() {
   return (
     <svg
@@ -42,16 +54,60 @@ function MoonIcon() {
   );
 }
 
+// smooth scroll to a section
+function goTo(e, id) {
+  e.preventDefault();
+  if (id === "top") {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  document
+    .getElementById(id)
+    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 function Navbar({ user, onLogout, dark, onToggleTheme }) {
+  const [active, setActive] = useState("top");
+
+  // highlight the link of the section that is on screen
+  useEffect(() => {
+    const sections = LINKS.map((l) => document.getElementById(l.id)).filter(
+      Boolean
+    );
+    if (sections.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) setActive(entry.target.id);
+        });
+      },
+      { rootMargin: "-30% 0px -60% 0px" }
+    );
+
+    sections.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
   return (
-    <nav className="flex items-center justify-between bg-slate-900 px-6 py-4 text-white">
+    <nav className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-slate-900 px-6 py-4 text-white">
       <h1 className="text-xl font-bold">Smart Desk Buddy</h1>
-      <ul className="flex items-center gap-6 text-sm">
-        <li className="cursor-pointer hover:text-sky-400">Dashboard</li>
-        <li className="cursor-pointer hover:text-sky-400">Tasks</li>
-        <li className="cursor-pointer hover:text-sky-400">Focus</li>
-        <li className="cursor-pointer hover:text-sky-400">Notes</li>
-        <li className="cursor-pointer hover:text-sky-400">AI Assistant</li>
+      <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        {LINKS.map((link) => (
+          <li key={link.id}>
+            <a
+              href={`#${link.id}`}
+              onClick={(e) => goTo(e, link.id)}
+              className={
+                active === link.id
+                  ? "font-medium text-sky-400"
+                  : "hover:text-sky-400"
+              }
+            >
+              {link.label}
+            </a>
+          </li>
+        ))}
         <li>
           <button
             onClick={onToggleTheme}
@@ -63,7 +119,7 @@ function Navbar({ user, onLogout, dark, onToggleTheme }) {
           </button>
         </li>
         {user && (
-          <li className="flex items-center gap-3 border-l border-slate-700 pl-6">
+          <li className="flex items-center gap-3 border-l border-slate-700 pl-5">
             <span className="text-slate-300">{user.email}</span>
             <button
               onClick={onLogout}
