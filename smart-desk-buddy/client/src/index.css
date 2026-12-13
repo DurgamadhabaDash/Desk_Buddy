@@ -35,3 +35,28 @@
 .dark select {
   color: #f1f5f9;
 }
+
+/* ---------- Mobile polish ---------- */
+
+/* hides the scrollbar of the swipeable link row, it still scrolls */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  /* 16px stops iPhones from zooming in when a field is tapped */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  /* bigger tick boxes are easier to tap */
+  input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+}

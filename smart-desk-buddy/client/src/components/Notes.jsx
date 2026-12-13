@@ -135,9 +135,11 @@ function Notes() {
       <ul className="space-y-3">
         {notes.map((n) => (
           <li key={n.id} className="rounded bg-slate-50 p-3">
-            <div className="mb-1 flex items-start justify-between gap-2">
-              <h3 className="font-semibold text-slate-700">{n.title}</h3>
-              <div className="flex shrink-0 gap-3 text-xs">
+            <div className="mb-1 flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+              <h3 className="min-w-0 break-words font-semibold text-slate-700">
+                {n.title}
+              </h3>
+              <div className="flex shrink-0 gap-4 py-1 text-xs">
                 <button
                   onClick={() => summarise(n)}
                   disabled={busy !== ""}
@@ -161,7 +163,7 @@ function Notes() {
               </div>
             </div>
 
-            <p className="whitespace-pre-wrap text-sm text-slate-600">
+            <p className="whitespace-pre-wrap break-words text-sm text-slate-600">
               {n.content}
             </p>
 

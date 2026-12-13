@@ -91,9 +91,36 @@ function Navbar({ user, onLogout, dark, onToggleTheme }) {
   }, []);
 
   return (
-    <nav className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 bg-slate-900 px-6 py-4 text-white">
-      <h1 className="text-xl font-bold">Smart Desk Buddy</h1>
-      <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+    <nav className="sticky top-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 bg-slate-900 px-4 py-3 text-white sm:px-6">
+      <h1 className="order-1 text-lg font-bold sm:text-xl">Smart Desk Buddy</h1>
+
+      {/* theme toggle and account, always visible */}
+      <div className="order-2 ml-auto flex items-center gap-3 text-sm md:order-3">
+        <button
+          onClick={onToggleTheme}
+          title={dark ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+          className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-700 hover:bg-slate-600"
+        >
+          {dark ? <MoonIcon /> : <SunIcon />}
+        </button>
+        {user && (
+          <>
+            <span className="hidden border-l border-slate-700 pl-3 text-slate-300 lg:inline">
+              {user.email}
+            </span>
+            <button
+              onClick={onLogout}
+              className="rounded bg-slate-700 px-3 py-1 hover:bg-slate-600"
+            >
+              Logout
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* links: a swipeable row on phones, inline on larger screens */}
+      <ul className="no-scrollbar order-3 flex w-full gap-5 overflow-x-auto whitespace-nowrap pb-1 text-sm md:order-2 md:w-auto md:min-w-0 md:flex-1 md:pb-0">
         {LINKS.map((link) => (
           <li key={link.id}>
             <a
@@ -109,27 +136,6 @@ function Navbar({ user, onLogout, dark, onToggleTheme }) {
             </a>
           </li>
         ))}
-        <li>
-          <button
-            onClick={onToggleTheme}
-            title={dark ? "Switch to light mode" : "Switch to dark mode"}
-            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-700 hover:bg-slate-600"
-          >
-            {dark ? <MoonIcon /> : <SunIcon />}
-          </button>
-        </li>
-        {user && (
-          <li className="flex items-center gap-3 border-l border-slate-700 pl-5">
-            <span className="text-slate-300">{user.email}</span>
-            <button
-              onClick={onLogout}
-              className="rounded bg-slate-700 px-3 py-1 hover:bg-slate-600"
-            >
-              Logout
-            </button>
-          </li>
-        )}
       </ul>
     </nav>
   );

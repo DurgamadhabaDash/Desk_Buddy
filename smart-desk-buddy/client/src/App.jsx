@@ -14,7 +14,7 @@ const AUTH_API = `${BASE}/api/auth`;
 // id lets the navbar scroll to this card
 function Card({ id, title, children }) {
   return (
-    <div id={id} className="scroll-mt-24 rounded-xl bg-white p-5 shadow">
+    <div id={id} className="scroll-mt-24 rounded-xl bg-white p-4 shadow sm:p-5">
       <h2 className="mb-3 text-lg font-semibold text-slate-700">{title}</h2>
       {children}
     </div>
@@ -82,7 +82,7 @@ function App() {
         dark={dark}
         onToggleTheme={() => setDark(!dark)}
       />
-      <main className="mx-auto grid max-w-5xl gap-5 p-6 md:grid-cols-2">
+      <main className="mx-auto grid max-w-5xl gap-4 p-3 sm:gap-5 sm:p-6 md:grid-cols-2">
         <Card id="top" title="Time">
           <p className="text-4xl font-bold text-slate-800">
             {time.toLocaleTimeString()}
