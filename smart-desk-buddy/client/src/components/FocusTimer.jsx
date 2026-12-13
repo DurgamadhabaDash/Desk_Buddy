@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const MAX_FOCUS = 180;
 const MAX_BREAK = 60;
@@ -31,6 +31,84 @@ function saveSettings(settings) {
   }
 }
 
+function loadAlertsOn() {
+  try {
+    return localStorage.getItem("timerAlerts") !== "off";
+  } catch {
+    return true;
+  }
+}
+
+// ---------- alerts: sound, notification, vibration ----------
+let audioCtx = null;
+
+function getAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!audioCtx) audioCtx = new Ctx();
+  return audioCtx;
+}
+
+// browsers only allow sound after a click, so we call this from button clicks
+function unlockAudio() {
+  const ctx = getAudio();
+  if (ctx && ctx.state === "suspended") ctx.resume();
+}
+
+// three short beeps
+function beep() {
+  const ctx = getAudio();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  [0, 0.35, 0.7].forEach((offset) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+
+    gain.gain.setValueAtTime(0.0001, now + offset);
+    gain.gain.exponentialRampToValueAtTime(0.3, now + offset + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.3);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + offset);
+    osc.stop(now + offset + 0.32);
+  });
+}
+
+function askNotificationPermission() {
+  try {
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission();
+    }
+  } catch {
+    // some browsers do not allow this, the sound alert still works
+  }
+}
+
+// shows a notification only when this tab is hidden
+function notify(title, body) {
+  try {
+    if (!document.hidden) return;
+    if (!("Notification" in window) || Notification.permission !== "granted") {
+      return;
+    }
+    new Notification(title, { body });
+  } catch {
+    // ignore, the sound alert still works
+  }
+}
+
+function vibrate() {
+  try {
+    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  } catch {
+    // not supported
+  }
+}
+
 function FocusTimer() {
   const [settings, setSettings] = useState(loadSettings); // minutes
   const [focusInput, setFocusInput] = useState(String(settings.focus));
@@ -40,18 +118,36 @@ function FocusTimer() {
   const [secondsLeft, setSecondsLeft] = useState(settings.focus * 60);
   const [running, setRunning] = useState(false);
   const [sessions, setSessions] = useState(0);
+  const [alertsOn, setAlertsOn] = useState(loadAlertsOn);
+
+  // the moment the running timer ends, in clock time
+  const endAtRef = useRef(0);
 
   useEffect(() => {
     if (!running) return;
 
-    const id = setTimeout(() => {
-      // normal tick
-      if (secondsLeft > 1) {
-        setSecondsLeft(secondsLeft - 1);
+    const id = setInterval(() => {
+      const left = Math.ceil((endAtRef.current - Date.now()) / 1000);
+
+      if (left > 0) {
+        setSecondsLeft(left);
         return;
       }
 
-      // time is up, switch mode
+      // time is up
+      clearInterval(id);
+
+      if (alertsOn) {
+        beep();
+        vibrate();
+        notify(
+          mode === "focus" ? "Focus session complete" : "Break is over",
+          mode === "focus"
+            ? "Nice work. Time for a break."
+            : "Ready for the next focus session?"
+        );
+      }
+
       if (mode === "focus") {
         setSessions((n) => n + 1);
         setMode("break");
@@ -61,10 +157,47 @@ function FocusTimer() {
         setSecondsLeft(settings.focus * 60);
       }
       setRunning(false);
-    }, 1000);
+    }, 250);
 
-    return () => clearTimeout(id);
-  }, [running, secondsLeft, mode, settings]);
+    return () => clearInterval(id);
+  }, [running, mode, settings, alertsOn]);
+
+  const toggleRunning = () => {
+    if (running) {
+      // pause: remember how much time is left
+      const left = Math.max(1, Math.ceil((endAtRef.current - Date.now()) / 1000));
+      setSecondsLeft(left);
+      setRunning(false);
+      return;
+    }
+
+    if (alertsOn) {
+      unlockAudio();
+      askNotificationPermission();
+    }
+    endAtRef.current = Date.now() + secondsLeft * 1000;
+    setRunning(true);
+  };
+
+  const toggleAlerts = () => {
+    const next = !alertsOn;
+    setAlertsOn(next);
+    try {
+      localStorage.setItem("timerAlerts", next ? "on" : "off");
+    } catch {
+      // ignore
+    }
+    if (next) {
+      unlockAudio();
+      askNotificationPermission();
+    }
+  };
+
+  const testAlert = () => {
+    unlockAudio();
+    beep();
+    askNotificationPermission();
+  };
 
   // change the focus length (only reset the clock if it is still at the start)
   const updateFocus = (value) => {
@@ -100,6 +233,16 @@ function FocusTimer() {
   const minutes = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
   const seconds = String(secondsLeft % 60).padStart(2, "0");
 
+  // show the countdown in the browser tab title while the timer runs
+  useEffect(() => {
+    if (!running) return;
+    const original = document.title;
+    document.title = `${minutes}:${seconds} ${mode === "focus" ? "Focus" : "Break"}`;
+    return () => {
+      document.title = original;
+    };
+  }, [running, minutes, seconds, mode]);
+
   return (
     <div className="text-center">
       <p className="mb-1 text-sm uppercase tracking-wide text-slate-400">
@@ -111,7 +254,7 @@ function FocusTimer() {
 
       <div className="mb-4 flex justify-center gap-2">
         <button
-          onClick={() => setRunning(!running)}
+          onClick={toggleRunning}
           className="rounded bg-sky-600 px-4 py-2 text-sm text-white hover:bg-sky-700"
         >
           {running ? "Pause" : "Start"}
@@ -173,8 +316,23 @@ function FocusTimer() {
           </button>
         ))}
       </div>
+
+      {/* alerts */}
+      <div className="mb-3 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500">
+        <label className="flex cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={alertsOn} onChange={toggleAlerts} />
+          Alert when time is up
+        </label>
+        <button
+          onClick={testAlert}
+          className="text-sky-600 hover:text-sky-800"
+        >
+          Test sound
+        </button>
+      </div>
+
       <p className="text-sm text-slate-500">Sessions done: {sessions}</p>
-          </div>
+    </div>
   );
 }
 
