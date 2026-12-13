@@ -5,6 +5,7 @@ import FocusTimer from "./components/FocusTimer";
 import AIAssistant from "./components/AIAssistant";
 import Notes from "./components/Notes";
 import Habits from "./components/Habits";
+import StudyPlanner from "./components/StudyPlanner";
 import Login from "./components/Login";
 import { BASE } from "./api";
 
@@ -100,6 +101,11 @@ function App() {
         <div className="md:col-span-2">
           <Card id="habits" title="Habit Tracker">
             <Habits />
+          </Card>
+        </div>
+        <div className="md:col-span-2">
+          <Card id="planner" title="AI Study Planner">
+            <StudyPlanner />
           </Card>
         </div>
         <div className="md:col-span-2">

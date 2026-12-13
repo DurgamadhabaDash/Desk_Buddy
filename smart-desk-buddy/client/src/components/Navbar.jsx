@@ -7,6 +7,7 @@ const LINKS = [
   { id: "focus", label: "Focus" },
   { id: "ai", label: "AI Assistant" },
   { id: "habits", label: "Habits" },
+  { id: "planner", label: "Planner" },
   { id: "notes", label: "Notes" },
 ];
 
