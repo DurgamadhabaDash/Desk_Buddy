@@ -16,7 +16,7 @@ A full-stack study dashboard that keeps everything a student needs on one page: 
 - **Habit tracker:** tick habits for each of the last 7 days, see the current streak and the best streak, and view a weekly chart.
 - **Notes:** create, search and delete notes.
 - **AI study assistant:** ask doubts in three modes (exam answer, simple explanation with an example, summary).
-- **Note tools:** summarise a note or turn it into flashcards you can flip through.
+- - **Note tools:** summarise a note, turn it into flashcards you can flip through, or take a 5 question multiple choice quiz with instant feedback and a score.
 - **AI study planner:** enter subjects, exam dates, difficulty, topics and daily study hours, and get a day-by-day plan. The plan is saved per user and shows today highlighted.
 - **Navigation:** a sticky navbar with smooth scrolling to each section and a highlight for the section you are on.
 - **Dark mode:** a sun and moon toggle that remembers your choice and follows your device setting the first time.
@@ -50,6 +50,8 @@ The browser never talks to the AI or the database directly. Every request goes t
 | `/api/tasks`, `/api/notes`, `/api/habits` | Create, read, update and delete the user's own records |
 | `POST /api/ai/chat` | AI study assistant |
 | `POST /api/ai/flashcards` | Flashcards from a note |
+| `POST /api/ai/flashcards` | Flashcards from a note |
+| `POST /api/ai/quiz` | Multiple choice quiz from a note |
 | `GET`, `POST`, `DELETE /api/planner` and `POST /api/ai/planner` | Read, create and delete the study plan |
 
 ## Security notes
