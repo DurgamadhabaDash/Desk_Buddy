@@ -6,6 +6,7 @@ const { GoogleGenAI } = require("@google/genai");
 const { pool, initDb } = require("./db");
 const createAuth = require("./auth");
 const registerPlanner = require("./planner");
+const registerQuiz = require("./quiz");
 
 const app = express();
 // CORS_ORIGIN is set to the live website address on Render
@@ -372,6 +373,9 @@ app.post("/api/ai/flashcards", requireAuth, aiLimiter, async (req, res) => {
 
 // ----- AI study planner -----
 registerPlanner(app, { pool, requireAuth, aiLimiter, askAI, ai, h, isBusy });
+
+// ----- AI quiz from a note -----
+registerQuiz(app, { requireAuth, aiLimiter, askAI, ai, isBusy });
 
 // ---------- Start ----------
 const PORT = process.env.PORT || 5000;

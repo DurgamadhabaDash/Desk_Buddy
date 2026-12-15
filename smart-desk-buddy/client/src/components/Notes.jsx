@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import Flashcards from "./Flashcards";
+import Quiz from "./Quiz";
 import { api } from "../api";
 
 function Notes() {
@@ -11,6 +12,7 @@ function Notes() {
   const [content, setContent] = useState("");
   const [summaries, setSummaries] = useState({});
   const [decks, setDecks] = useState({});
+  const [quizzes, setQuizzes] = useState({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
@@ -93,6 +95,31 @@ function Notes() {
     }
   };
 
+  const makeQuiz = async (note) => {
+    setBusy(`quiz-${note.id}`);
+    setError("");
+
+    try {
+      const { ok, data } = await api("/api/ai/quiz", {
+        method: "POST",
+        body: JSON.stringify({ title: note.title, content: note.content }),
+      });
+
+      if (!ok) setError(data?.error || "Could not make a quiz");
+      else setQuizzes({ ...quizzes, [note.id]: data.questions });
+    } catch {
+      setError("Could not reach the server");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const closeQuiz = (id) => {
+    const rest = { ...quizzes };
+    delete rest[id];
+    setQuizzes(rest);
+  };
+
   return (
     <div>
       <form onSubmit={addNote} className="mb-4 space-y-2">
@@ -139,7 +166,7 @@ function Notes() {
               <h3 className="min-w-0 break-words font-semibold text-slate-700">
                 {n.title}
               </h3>
-              <div className="flex shrink-0 gap-4 py-1 text-xs">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 py-1 text-xs">
                 <button
                   onClick={() => summarise(n)}
                   disabled={busy !== ""}
@@ -153,6 +180,13 @@ function Notes() {
                   className="text-amber-600 hover:text-amber-800 disabled:opacity-50"
                 >
                   {busy === `cards-${n.id}` ? "Making cards..." : "Flashcards"}
+                </button>
+                <button
+                  onClick={() => makeQuiz(n)}
+                  disabled={busy !== ""}
+                  className="text-sky-600 hover:text-sky-800 disabled:opacity-50"
+                >
+                  {busy === `quiz-${n.id}` ? "Making quiz..." : "Quiz"}
                 </button>
                 <button
                   onClick={() => deleteNote(n.id)}
@@ -176,6 +210,10 @@ function Notes() {
             )}
 
             {decks[n.id] && <Flashcards cards={decks[n.id]} />}
+
+            {quizzes[n.id] && (
+              <Quiz questions={quizzes[n.id]} onClose={() => closeQuiz(n.id)} />
+            )}
           </li>
         ))}
       </ul>
