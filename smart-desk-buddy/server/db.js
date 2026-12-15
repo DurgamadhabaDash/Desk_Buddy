@@ -51,12 +51,20 @@ async function initDb() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
 
+    CREATE TABLE IF NOT EXISTS plan_done (
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      date TEXT NOT NULL,
+      item_index INTEGER NOT NULL,
+      PRIMARY KEY (user_id, date, item_index)
+    );
+
     ALTER TABLE users ENABLE ROW LEVEL SECURITY;
     ALTER TABLE tasks ENABLE ROW LEVEL SECURITY;
     ALTER TABLE notes ENABLE ROW LEVEL SECURITY;
     ALTER TABLE habits ENABLE ROW LEVEL SECURITY;
     ALTER TABLE habit_logs ENABLE ROW LEVEL SECURITY;
     ALTER TABLE study_plans ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE plan_done ENABLE ROW LEVEL SECURITY;
   `);
 }
 

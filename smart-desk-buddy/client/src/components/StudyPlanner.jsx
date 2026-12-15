@@ -12,20 +12,40 @@ const dateKey = (d) => {
   return `${y}-${m}-${day}`;
 };
 
-const labelOf = (key) => {
+const parseKey = (key) => {
   const [y, m, d] = key.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-IN", {
+  return new Date(y, m - 1, d);
+};
+
+const labelOf = (key) =>
+  parseKey(key).toLocaleDateString("en-IN", {
     weekday: "short",
     day: "numeric",
     month: "short",
   });
-};
 
 const formatMinutes = (total) => {
   const h = Math.floor(total / 60);
   const m = total % 60;
   if (h === 0) return `${m} min`;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
+};
+
+// whole days from today until a date (negative if it has passed)
+const daysUntil = (key, todayKey) =>
+  Math.round((parseKey(key) - parseKey(todayKey)) / 86400000);
+
+const countdownText = (n) => {
+  if (n < 0) return "Exam over";
+  if (n === 0) return "Exam today";
+  return n === 1 ? "1 day left" : `${n} days left`;
+};
+
+const countdownColor = (n) => {
+  if (n < 0) return "text-slate-400";
+  if (n <= 3) return "text-red-500";
+  if (n <= 7) return "text-amber-600";
+  return "text-slate-500";
 };
 
 const emptySubject = () => ({
@@ -37,6 +57,7 @@ const emptySubject = () => ({
 
 function StudyPlanner() {
   const [plan, setPlan] = useState(null);
+  const [done, setDone] = useState({}); // { "2026-12-16:0": true }
   const [loaded, setLoaded] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [subjects, setSubjects] = useState([emptySubject()]);
@@ -50,8 +71,12 @@ function StudyPlanner() {
   useEffect(() => {
     api("/api/planner")
       .then(({ ok, data }) => {
-        if (ok) setPlan(data.plan);
-        else setError("Could not load your plan");
+        if (ok) {
+          setPlan(data.plan);
+          setDone(Object.fromEntries((data.done || []).map((k) => [k, true])));
+        } else {
+          setError("Could not load your plan");
+        }
       })
       .catch(() => setError("Could not load your plan"))
       .finally(() => setLoaded(true));
@@ -94,6 +119,7 @@ function StudyPlanner() {
         setError(data?.error || "Could not make a plan");
       } else {
         setPlan(data.plan);
+        setDone({});
         setShowForm(false);
       }
     } catch {
@@ -108,10 +134,33 @@ function StudyPlanner() {
       const { ok } = await api("/api/planner", { method: "DELETE" });
       if (ok) {
         setPlan(null);
+        setDone({});
         setShowForm(true);
       }
     } catch {
       setError("Could not delete the plan");
+    }
+  };
+
+  // tick or untick one task
+  const toggleItem = async (date, index) => {
+    try {
+      const { ok, data } = await api("/api/planner/toggle", {
+        method: "POST",
+        body: JSON.stringify({ date, index }),
+      });
+      if (!ok) return setError(data?.error || "Could not update the task");
+
+      const key = `${date}:${index}`;
+      setError("");
+      setDone((prev) => {
+        const next = { ...prev };
+        if (data.done) next[key] = true;
+        else delete next[key];
+        return next;
+      });
+    } catch {
+      setError("Could not reach the server");
     }
   };
 
@@ -120,6 +169,16 @@ function StudyPlanner() {
   }
 
   const planEnded = plan && plan.days.every((d) => d.date < today);
+
+  // overall progress
+  const total = plan ? plan.days.reduce((sum, d) => sum + d.items.length, 0) : 0;
+  const doneCount = plan
+    ? plan.days.reduce(
+        (sum, d) => sum + d.items.filter((_, i) => done[`${d.date}:${i}`]).length,
+        0
+      )
+    : 0;
+  const percent = total ? Math.round((doneCount / total) * 100) : 0;
 
   return (
     <div>
@@ -242,16 +301,46 @@ function StudyPlanner() {
       ) : (
         plan && (
           <div>
-            <p className="mb-1 text-sm text-slate-600">
+            <p className="mb-3 text-sm text-slate-600">
               {labelOf(plan.startDate)} to {labelOf(plan.endDate)}, up to{" "}
               {plan.hoursPerDay} h per day
             </p>
-            <p className="mb-3 text-xs text-slate-500">
-              Exams:{" "}
-              {plan.subjects
-                .map((s) => `${s.name} (${labelOf(s.examDate)})`)
-                .join(", ")}
-            </p>
+
+            {/* exam countdown */}
+            <div className="mb-3 flex flex-wrap gap-2">
+              {[...plan.subjects]
+                .sort((a, b) => a.examDate.localeCompare(b.examDate))
+                .map((s) => {
+                  const n = daysUntil(s.examDate, today);
+                  return (
+                    <div
+                      key={s.name}
+                      className="rounded border border-slate-300 px-3 py-1.5 text-xs"
+                    >
+                      <p className="font-medium text-slate-800">{s.name}</p>
+                      <p className={countdownColor(n)}>
+                        {countdownText(n)} ({labelOf(s.examDate)})
+                      </p>
+                    </div>
+                  );
+                })}
+            </div>
+
+            {/* overall progress */}
+            <div className="mb-3">
+              <div className="mb-1 flex justify-between text-xs text-slate-500">
+                <span>
+                  {doneCount} of {total} tasks done
+                </span>
+                <span>{percent}%</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded bg-slate-200">
+                <div
+                  className="h-full rounded bg-green-500"
+                  style={{ width: `${percent}%` }}
+                />
+              </div>
+            </div>
 
             {planEnded && (
               <p className="mb-3 text-sm text-amber-600">
@@ -263,32 +352,64 @@ function StudyPlanner() {
               {plan.days.map((day) => {
                 const isToday = day.date === today;
                 const isPast = day.date < today;
-                const total = day.items.reduce((sum, it) => sum + it.minutes, 0);
+                const minutes = day.items.reduce((sum, it) => sum + it.minutes, 0);
+                const dayDone = day.items.filter(
+                  (_, i) => done[`${day.date}:${i}`]
+                ).length;
 
                 return (
                   <div
                     key={day.date}
                     className={`rounded px-3 py-2 ${
                       isToday ? "bg-sky-100" : "bg-slate-50"
-                    } ${isPast ? "opacity-60" : ""}`}
+                    } ${isPast && dayDone === day.items.length ? "opacity-60" : ""}`}
                   >
                     <div className="mb-1 flex items-center justify-between text-xs">
                       <span className="font-semibold text-slate-700">
                         {labelOf(day.date)}
                         {isToday && " (today)"}
                       </span>
-                      <span className="text-slate-500">{formatMinutes(total)}</span>
+                      <span className="text-slate-500">
+                        {dayDone}/{day.items.length} done, {formatMinutes(minutes)}
+                      </span>
                     </div>
-                    <ul className="space-y-1 text-sm text-slate-600">
-                      {day.items.map((it, i) => (
-                        <li key={i}>
-                          <span className="font-medium text-slate-800">
-                            {it.subject}
-                          </span>
-                          : {it.task}{" "}
-                          <span className="text-slate-400">({it.minutes} min)</span>
-                        </li>
-                      ))}
+                    <ul className="space-y-1 text-sm">
+                      {day.items.map((it, i) => {
+                        const isDone = !!done[`${day.date}:${i}`];
+                        return (
+                          <li key={i}>
+                            <label className="flex cursor-pointer items-start gap-2">
+                              <input
+                                type="checkbox"
+                                checked={isDone}
+                                onChange={() => toggleItem(day.date, i)}
+                                className="mt-1"
+                              />
+                              <span
+                                className={
+                                  isDone
+                                    ? "text-slate-400 line-through"
+                                    : "text-slate-600"
+                                }
+                              >
+                                <span
+                                  className={
+                                    isDone
+                                      ? "font-medium"
+                                      : "font-medium text-slate-800"
+                                  }
+                                >
+                                  {it.subject}
+                                </span>
+                                : {it.task}{" "}
+                                <span className="text-slate-400">
+                                  ({it.minutes} min)
+                                </span>
+                              </span>
+                            </label>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 );

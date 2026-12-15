@@ -35,7 +35,7 @@ module.exports = function registerPlanner(
   app,
   { pool, requireAuth, aiLimiter, askAI, ai, h, isBusy }
 ) {
-  // the saved plan of the logged-in user
+  // the saved plan of the logged-in user, and which tasks are ticked
   app.get(
     "/api/planner",
     requireAuth,
@@ -44,7 +44,53 @@ module.exports = function registerPlanner(
         "SELECT plan FROM study_plans WHERE user_id = $1",
         [req.user.id]
       );
-      res.json({ plan: rows[0] ? rows[0].plan : null });
+      if (!rows[0]) return res.json({ plan: null, done: [] });
+
+      const ticks = await pool.query(
+        "SELECT date, item_index FROM plan_done WHERE user_id = $1",
+        [req.user.id]
+      );
+      res.json({
+        plan: rows[0].plan,
+        done: ticks.rows.map((r) => `${r.date}:${r.item_index}`),
+      });
+    })
+  );
+
+  // tick or untick one task of the plan
+  app.post(
+    "/api/planner/toggle",
+    requireAuth,
+    h(async (req, res) => {
+      const date = String(req.body.date || "");
+      const index = Number(req.body.index);
+
+      if (!isRealDate(date) || !Number.isInteger(index) || index < 0 || index > 7) {
+        return res.status(400).json({ error: "Invalid task." });
+      }
+
+      // the task must really exist in this user's plan
+      const { rows } = await pool.query(
+        "SELECT plan FROM study_plans WHERE user_id = $1",
+        [req.user.id]
+      );
+      const day = rows[0]?.plan?.days?.find((d) => d.date === date);
+      if (!day || !day.items[index]) {
+        return res.status(404).json({ error: "Task not found in your plan." });
+      }
+
+      const removed = await pool.query(
+        "DELETE FROM plan_done WHERE user_id = $1 AND date = $2 AND item_index = $3",
+        [req.user.id, date, index]
+      );
+      if (removed.rowCount > 0) return res.json({ done: false });
+
+      await pool.query(
+        `INSERT INTO plan_done (user_id, date, item_index) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING`,
+        [req.user.id, date, index]
+      );
+      res.json({ done: true });
     })
   );
 
@@ -52,6 +98,7 @@ module.exports = function registerPlanner(
     "/api/planner",
     requireAuth,
     h(async (req, res) => {
+      await pool.query("DELETE FROM plan_done WHERE user_id = $1", [req.user.id]);
       await pool.query("DELETE FROM study_plans WHERE user_id = $1", [req.user.id]);
       res.json({ success: true });
     })
@@ -157,8 +204,10 @@ module.exports = function registerPlanner(
          ON CONFLICT (user_id) DO UPDATE SET plan = EXCLUDED.plan, created_at = now()`,
         [req.user.id, JSON.stringify(plan)]
       );
+      // a new plan starts with nothing ticked
+      await pool.query("DELETE FROM plan_done WHERE user_id = $1", [req.user.id]);
 
-      res.json({ plan });
+      res.json({ plan, done: [] });
     } catch (err) {
       console.error("Planner error:", err.message);
       if (isBusy(err)) {
