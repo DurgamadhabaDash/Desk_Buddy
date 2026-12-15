@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { pushNotification } from "../notify";
 
 const MAX_FOCUS = 180;
 const MAX_BREAK = 60;
@@ -137,15 +138,19 @@ function FocusTimer() {
       // time is up
       clearInterval(id);
 
+      const title = mode === "focus" ? "Focus session complete" : "Break is over";
+      const body =
+        mode === "focus"
+          ? `${settings.focus} minute session done. Time for a ${settings.brk} minute break.`
+          : "Ready for the next focus session?";
+
+      // always keep a record in the bell
+      pushNotification(title, body, "timer");
+
       if (alertsOn) {
         beep();
         vibrate();
-        notify(
-          mode === "focus" ? "Focus session complete" : "Break is over",
-          mode === "focus"
-            ? "Nice work. Time for a break."
-            : "Ready for the next focus session?"
-        );
+        notify(title, body);
       }
 
       if (mode === "focus") {
@@ -197,6 +202,11 @@ function FocusTimer() {
     unlockAudio();
     beep();
     askNotificationPermission();
+    pushNotification(
+      "Test alert",
+      "This is how focus timer alerts appear here.",
+      "timer"
+    );
   };
 
   // change the focus length (only reset the clock if it is still at the start)

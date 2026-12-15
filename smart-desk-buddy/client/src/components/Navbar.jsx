@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import NotificationBell from "./NotificationBell";
 
 // id must match the id of a section in App.jsx
 const LINKS = [
@@ -94,8 +95,9 @@ function Navbar({ user, onLogout, dark, onToggleTheme }) {
     <nav className="sticky top-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-2 bg-slate-900 px-4 py-3 text-white sm:px-6">
       <h1 className="order-1 text-lg font-bold sm:text-xl">Smart Desk Buddy</h1>
 
-      {/* theme toggle and account, always visible */}
+      {/* notifications, theme toggle and account, always visible */}
       <div className="order-2 ml-auto flex items-center gap-3 text-sm md:order-3">
+        {user && <NotificationBell userId={user.id} />}
         <button
           onClick={onToggleTheme}
           title={dark ? "Switch to light mode" : "Switch to dark mode"}
